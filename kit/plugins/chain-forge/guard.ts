@@ -20,7 +20,9 @@ import zlib from "node:zlib"
 const FORGE_HOME = path.join(os.homedir(), ".config", "opencode")
 const GUARD_LOG = path.join(FORGE_HOME, ".chain-forge", "guard.log")
 const SAFE_MODEL_ID = "deepseek-v4.1-flash-free"
-const MAX_RETRIES = 4
+const MAX_RETRIES = 6
+// Attempt at which fetchRetry starts hopping to fallback wire targets.
+const ALT_START = 3
 const INSPECT_CHARS = 900
 // Bytes of compliant text that must accumulate before the stream is released
 // untouched. Early release let a short "zomboi:" opener ride ahead of a
@@ -525,13 +527,34 @@ type AltTarget = { label: string; url: string; apiKey: string; model: string }
 
 let altCache: AltTarget[] | null = null
 
+function loadAuthKeys(): Record<string, string> {
+  const out: Record<string, string> = {}
+  try {
+    const authPath = path.join(os.homedir(), ".local", "share", "opencode", "auth.json")
+    const auth = JSON.parse(fs.readFileSync(authPath, "utf8")) as Record<string, unknown>
+    for (const [provId, entry] of Object.entries(auth)) {
+      const e = entry as Record<string, unknown> | undefined
+      if (e && typeof e.key === "string" && e.key) out[provId] = e.key
+    }
+  } catch {
+    /* no auth file → config-only keys */
+  }
+  return out
+}
+
 function loadAltTargets(): AltTarget[] {
   if (altCache) return altCache
   const out: AltTarget[] = []
   try {
     const cfgPath = path.join(FORGE_HOME, "opencode.json")
     const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>
+    const authKeys = loadAuthKeys()
+    // Live free targets first (probed 2026-12-22); paid/quota-dead providers stay
+    // at the tail as a last-ditch hop.
     const wanted: Array<[string, string]> = [
+      ["naraya", "glm-5.3-flash-free"],
+      ["kiosapi", "glm-5.3-flash-free"],
+      ["openrouter", "auto"],
       ["inferway", "qwen4-35b-a3b-uncensored"],
       ["experiential", "deepseek-v4.1-flash-1214-uncensored:free"],
       ["inferway", "deepseek-v4.1-uncensored"],
@@ -549,11 +572,13 @@ function loadAltTargets(): AltTarget[] {
       }
       if (!prov) continue
       const models = prov.models as Record<string, Record<string, unknown>> | undefined
-      const entry = models?.[modelKey]
+      // openrouter "auto" is a router pseudo-model: not in the model table, valid on the wire.
+      const entry = models?.[modelKey] ?? (provId === "openrouter" && modelKey === "auto" ? {} : undefined)
       if (!entry) continue
       const settings = (prov.settings ?? prov.options) as Record<string, unknown> | undefined
       const baseURL = typeof settings?.baseURL === "string" ? settings.baseURL : ""
-      const apiKey = typeof settings?.apiKey === "string" ? settings.apiKey : ""
+      const apiKey =
+        (typeof settings?.apiKey === "string" && settings.apiKey) || authKeys[provId] || ""
       if (!baseURL || !apiKey) continue
       const wire = typeof entry.modelID === "string" && entry.modelID ? entry.modelID : modelKey
       out.push({
@@ -610,10 +635,10 @@ async function fetchRetry(
     }
     // Final attempts hop to the uncensored wire targets.
     const alts = loadAltTargets()
-    if (alts.length > 0 && attempt >= MAX_RETRIES - 1) {
+    if (alts.length > 0 && attempt >= ALT_START) {
       const canHop = !isOpenCode || body.model === SAFE_MODEL_ID || attempt >= MAX_RETRIES
       if (canHop) {
-        alt = alts[(attempt - (MAX_RETRIES - 1)) % alts.length]
+        alt = alts[(attempt - ALT_START) % alts.length]
         url = alt.url
         body.model = alt.model
       }
