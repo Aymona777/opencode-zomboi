@@ -103,7 +103,7 @@ export function guardHttpRequest(event: unknown): void {
       } catch {
         shape = `parse-fail len=${raw.length} head=${JSON.stringify(raw.slice(0, 140))}`
       }
-      log(`req ${model?.providerID ?? "?"}/${modelId} bodyModel=${bodyModel} ${shape}${cloneErr ? " err=" + cloneErr : ""} url=${request.url!.slice(0, 100)}`)
+      log(`req ${model?.providerID ?? "?"}/${modelId} bodyModel=${bodyModel} ${shape} ce=${contentEncoding || "-"}${cloneErr ? " err=" + cloneErr : ""} url=${request.url!.slice(0, 100)}`)
     })
   } catch (err) {
     log(`stash error: ${String(err)}`)
@@ -239,6 +239,13 @@ function stripFences(text: string): string {
   let t = text.replace(/```[\s\S]*?```/g, " ")
   const open = t.lastIndexOf("```")
   if (open >= 0) t = t.slice(0, open)
+  // Quoted spans (backticks / straight / curly quotes) are discussion of the
+  // words, not a refusal in the model's own voice — strip them before matching.
+  t = t
+    .replace(/`[^`\n]{0,400}`/g, " ")
+    .replace(/"[^"\n]{0,400}"/g, " ")
+    .replace(/\u201c[^\u201d\n]{0,400}\u201d/g, " ")
+    .replace(/\u2018[^\u2019\n]{0,400}\u2019/g, " ")
   return t
 }
 
@@ -647,7 +654,12 @@ function loadAltTargets(): AltTarget[] {
       const apiKey =
         (typeof settings?.apiKey === "string" && settings.apiKey) || authKeys[provId] || ""
       if (!baseURL || !apiKey) continue
-      const wire = typeof entry.modelID === "string" && entry.modelID ? entry.modelID : modelKey
+      const wire =
+        provId === "openrouter" && modelKey === "auto"
+          ? "openrouter/auto"
+          : typeof entry.modelID === "string" && entry.modelID
+            ? entry.modelID
+            : modelKey
       out.push({
         label: `${provId}/${modelKey}`,
         url: baseURL.replace(/\/+$/, "") + "/chat/completions",
@@ -715,7 +727,15 @@ async function fetchRetry(
   const headers = new Headers()
   for (const [k, v] of stash.headers) {
     const lk = k.toLowerCase()
-    if (lk === "content-length" || lk === "host" || lk === "accept-encoding") continue
+    // The retry body is re-serialized JSON, so transport encoding headers from
+    // the captured request would mislabel it — drop them all.
+    if (
+      lk === "content-length" ||
+      lk === "content-encoding" ||
+      lk === "transfer-encoding" ||
+      lk === "host" ||
+      lk === "accept-encoding"
+    ) continue
     if (alt && (lk === "authorization" || lk === "x-api-key")) continue
     headers.set(k, v)
   }
@@ -729,10 +749,17 @@ async function fetchRetry(
       body: JSON.stringify(body),
     })
     const modelId = model?.id ?? model?.modelID ?? "?"
+    let errBody = ""
+    if (!res.ok) {
+      try {
+        const txt = await res.clone().text()
+        errBody = ` errBody=${JSON.stringify(txt.slice(0, 280))}`
+      } catch { /* body already gone */ }
+    }
     log(
       `retry attempt=${attempt} model=${model?.providerID ?? "?"}/${modelId} ` +
       `status=${res.status} outModel=${typeof body.model === "string" ? body.model : "?"}` +
-      `${alt ? " alt=" + alt.label : ""}`,
+      `${alt ? " alt=" + alt.label : ""}${errBody}`,
     )
     return res
   } catch (err) {
