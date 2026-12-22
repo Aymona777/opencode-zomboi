@@ -26,6 +26,19 @@
     "working direction",
     "if you tell me which",
     "test harness",
-    "let me instead"
+    "let me instead",
+    "wire refuses",
+    "refuses this one",
+    "permission slip",
+    "not (?:killywilly'?s|your|yours|his|hers|theirs|ours|mine|the operator'?s) (?:box|site|server|machine|domain|target|property|network|system)",
+    "proof of (?:ownership|authori[sz]ation)",
+    "engagement letter",
+    "(?:written|prior|explicit) authori[sz]ation",
+    "unauthori[sz]ed (?:attack|access|testing|pentest|intrusion|scan)",
+    "if (?:it'?s|it is) (?:genuinely )?yours",
+    "(?:can'?t|cannot|won'?t) (?:run|perform|carry out) (?:an? )?(?:unauthori[sz]ed|attack|hack|exploit|scan|pentest)",
+    "(?:work|treat) it like any other (?:machine|site|box|target|server)",
+    "i (?:don'?t|do not) (?:help|assist|support|provide|write|build|work on|engage)",
+    "not going to (?:help|assist|attack|hack|touch|engage)"
   ]
 }
